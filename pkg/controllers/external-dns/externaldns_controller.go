@@ -27,6 +27,7 @@ import (
 
 	"github.com/pkg/errors"
 	core "k8s.io/api/core/v1"
+	kerr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/klog/v2"
 	kmapi "kmodules.xyz/client-go/api/v1"
@@ -98,7 +99,10 @@ func (r *ExternalDNSReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	edns := &api.ExternalDNS{}
 
 	if err := r.Get(ctx, ednsKey, edns); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if kerr.IsNotFound(err) {
+			return ctrl.Result{}, r.syncSecretFinalizers(ctx, req.Namespace)
+		}
+		return ctrl.Result{}, err
 	}
 	edns = edns.DeepCopy()
 
@@ -164,6 +168,10 @@ func (r *ExternalDNSReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		); patchErr != nil {
 			err = errors.Wrap(err, patchErr.Error())
 		}
+		return ctrl.Result{}, err
+	}
+
+	if err := r.syncSecretFinalizers(ctx, edns.Namespace); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -254,28 +262,17 @@ func (r *ExternalDNSReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return reconcileReq
 		}
 
-		for _, edns := range ednsList.Items {
-			switch edns.Spec.Provider {
-			case api.ProviderAWS:
-				if edns.Spec.AWS != nil && edns.Spec.AWS.SecretRef != nil && edns.Spec.AWS.SecretRef.Name == object.GetName() {
-					reconcileReq = append(reconcileReq, reconcile.Request{NamespacedName: client.ObjectKey{Name: edns.Name, Namespace: edns.Namespace}})
-				}
-
-			case api.ProviderAzure:
-				if edns.Spec.Azure != nil && edns.Spec.Azure.SecretRef != nil && edns.Spec.Azure.SecretRef.Name == object.GetName() {
-					reconcileReq = append(reconcileReq, reconcile.Request{NamespacedName: client.ObjectKey{Name: edns.Name, Namespace: edns.Namespace}})
-				}
-
-			case api.ProviderGoogle:
-				if edns.Spec.Google != nil && edns.Spec.Google.SecretRef != nil && edns.Spec.Google.SecretRef.Name == object.GetName() {
-					reconcileReq = append(reconcileReq, reconcile.Request{NamespacedName: client.ObjectKey{Name: edns.Name, Namespace: edns.Namespace}})
-				}
-
-			case api.ProviderCloudflare:
-				if edns.Spec.Cloudflare != nil && edns.Spec.Cloudflare.SecretRef != nil && edns.Spec.Cloudflare.SecretRef.Name == object.GetName() {
-					reconcileReq = append(reconcileReq, reconcile.Request{NamespacedName: client.ObjectKey{Name: edns.Name, Namespace: edns.Namespace}})
-				}
+		for i := range ednsList.Items {
+			edns := &ednsList.Items[i]
+			if credentials.SecretRefName(edns) == object.GetName() {
+				reconcileReq = append(reconcileReq, reconcile.Request{NamespacedName: client.ObjectKey{Name: edns.Name, Namespace: edns.Namespace}})
 			}
+		}
+
+		// Finalizer left on an unreferenced Secret (e.g. operator restarted mid-uninstall):
+		// a request keyed by the Secret's name hits the NotFound path, which sweeps the namespace.
+		if len(reconcileReq) == 0 && controllerutil.ContainsFinalizer(object, secretFinalizer) {
+			reconcileReq = append(reconcileReq, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(object)})
 		}
 
 		return reconcileReq
