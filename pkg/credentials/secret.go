@@ -105,3 +105,25 @@ func SetCredential(ctx context.Context, kc client.Client, edns *api.ExternalDNS)
 		return errors.New("unknown provider name")
 	}
 }
+
+func SecretRefName(edns *api.ExternalDNS) string {
+	switch edns.Spec.Provider {
+	case api.ProviderAWS:
+		if edns.Spec.AWS != nil && edns.Spec.AWS.SecretRef != nil {
+			return edns.Spec.AWS.SecretRef.Name
+		}
+	case api.ProviderAzure:
+		if edns.Spec.Azure != nil && edns.Spec.Azure.SecretRef != nil {
+			return edns.Spec.Azure.SecretRef.Name
+		}
+	case api.ProviderGoogle:
+		if edns.Spec.Google != nil && edns.Spec.Google.SecretRef != nil {
+			return edns.Spec.Google.SecretRef.Name
+		}
+	case api.ProviderCloudflare:
+		if edns.Spec.Cloudflare != nil && edns.Spec.Cloudflare.SecretRef != nil {
+			return edns.Spec.Cloudflare.SecretRef.Name
+		}
+	}
+	return ""
+}
