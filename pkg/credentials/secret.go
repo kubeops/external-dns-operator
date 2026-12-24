@@ -125,5 +125,6 @@ func SecretRefName(edns *api.ExternalDNS) string {
 			return edns.Spec.Cloudflare.SecretRef.Name
 		}
 	}
+
 	return ""
 }
